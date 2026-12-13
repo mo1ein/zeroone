@@ -16,7 +16,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={{ show }}>
       {children}
-      <div className="fixed right-4 bottom-4 z-50 flex max-w-sm flex-col gap-2">
+      <div className="fixed right-4 bottom-4 z-50 flex max-w-sm flex-col gap-2 [body:has([data-undo-bar])_&]:bottom-36">
         {items.map((t) => (
           <ToastView
             key={t.id}

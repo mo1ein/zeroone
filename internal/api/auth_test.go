@@ -217,3 +217,53 @@ func pickSessionCookie(cookies []*http.Cookie) string {
 	}
 	return ""
 }
+
+func TestHealthSeparatesReadinessFromTunnelDetails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stack.json")
+	writeBootstrapConfig(t, path)
+	addAdminToFile(t, path, "operator", "local-test-only")
+	cfg, err := stack.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Panel.SessionSecret, err = auth.NewSessionSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Panel.Tokens = []stack.APIToken{{ID: "tester", Hash: auth.Hash("test-only")}}
+	cfg.Tunnels = []stack.TunnelConfig{{Name: "private-peer", Interface: "nonexistent-wg"}}
+	if err := stack.Save(path, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewServer(*cfg, path, false)
+	session, _, err := auth.IssueSession(cfg.Panel.SessionSecret, "operator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(cookie, header string, details bool) {
+		t.Helper()
+		req := newReq(t, "GET", "/api/health", "203.0.113.1:1234", cookie, nil)
+		req.Header.Set("Authorization", header)
+		res := do(handler, req)
+		var data map[string]any
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &data) != nil || data["ok"] != true || data["generated_at"] == nil || !strings.Contains(res.Header().Get("Cache-Control"), "no-store") {
+			t.Fatal("readiness or cache policy failed")
+		}
+		_, found := data["tunnels"]
+		if found != details || strings.Contains(res.Body.String(), "private-peer") != details || (!details && len(data) != 2) {
+			t.Fatal("incorrect tunnel visibility")
+		}
+	}
+	check("", "", false)
+	check("invalid", "Bearer invalid", false)
+	check("", "Basic example", false)
+	check(session, "", true)
+	check("", "Bearer test-only", true)
+	cfg.Panel.Tokens = nil
+	cfg.Panel.Admins = nil
+	if err := stack.Save(path, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	check(session, "", false)
+	check("", "Bearer test-only", false)
+}

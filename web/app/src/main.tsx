@@ -1,9 +1,16 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter } from "react-router-dom";
+import { Router } from "wouter";
 import App from "./App";
 import "./index.css";
+import type { Me } from "./api/auth";
+
+declare global {
+  interface Window {
+    panelReady: Promise<Me>;
+  }
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,12 +29,15 @@ const basename = (() => {
   return "/";
 })();
 
-createRoot(document.getElementById("app")!).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter basename={basename}>
-        <App />
-      </BrowserRouter>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+window.panelReady.then((me) => {
+  queryClient.setQueryData(["me"], me);
+  createRoot(document.getElementById("app")!).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <Router base={basename === "/" ? "" : basename}>
+          <App />
+        </Router>
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+});

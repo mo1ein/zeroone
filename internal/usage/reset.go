@@ -52,6 +52,8 @@ func RunResetLoop(ctx context.Context, getCfg func() ResetConfig) {
 }
 
 func runOneReset(cfg ResetConfig, now time.Time) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	if cfg.Path == "" {
 		return
 	}

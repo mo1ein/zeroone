@@ -3,11 +3,13 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/amirrezakm/zeroone/internal/system"
@@ -39,7 +41,11 @@ func Run(ctx context.Context, getCfg func() SyncConfig, observer func(map[string
 	}
 }
 
+var stateMu sync.Mutex
+
 func syncOnce(ctx context.Context, cfg SyncConfig, observer func(map[string]Pair, time.Time)) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	if cfg.Path == "" || cfg.APIAddress == "" {
 		return
 	}
@@ -216,10 +222,14 @@ func UserViews(st UserState) []UserView {
 }
 
 func QueryXrayUsers(ctx context.Context, runner system.Runner, server string) (map[string]Pair, error) {
+	return QueryBinary(ctx, runner, "xray", server)
+}
+
+func QueryBinary(ctx context.Context, runner system.Runner, binary, server string) (map[string]Pair, error) {
 	if runner == nil {
 		runner = system.ExecRunner{Timeout: 6 * time.Second}
 	}
-	res, err := runner.Run(ctx, "xray", "api", "statsquery", "--server="+server, "-pattern", "user>>>")
+	res, err := runner.Run(ctx, binary, "api", "statsquery", "--server="+server, "-pattern", "user>>>")
 	if err != nil {
 		return nil, fmt.Errorf("statsquery: %w: %s%s", err, res.Stdout, res.Stderr)
 	}
@@ -271,4 +281,31 @@ func saveJSON(path string, v any) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// WithRestart keeps the periodic sampler and period reset out of the gap
+// between collecting pre-restart totals and starting a new counter epoch.
+func WithRestart(path string, read func() (map[string]Pair, error), apply func() (bool, error)) error {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	raw, err := read()
+	if err != nil {
+		return fmt.Errorf("cannot collect Xray usage before restart")
+	}
+	state, err := LoadUserState(path)
+	if err != nil {
+		return err
+	}
+	state = SyncUsers(state, raw, time.Now())
+	if err := SaveUserState(path, state); err != nil {
+		return err
+	}
+	restarted, result := apply()
+	if restarted {
+		state.LastRaw = map[string]Pair{}
+		if err := SaveUserState(path, state); err != nil {
+			return errors.Join(result, fmt.Errorf("usage baseline requires reconciliation after Xray restart: %w", err))
+		}
+	}
+	return result
 }

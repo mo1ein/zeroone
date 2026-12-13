@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   Activity,
   ArrowDown,
@@ -13,7 +14,7 @@ import PageHeader from "../components/PageHeader";
 import {
   useFailover,
   useHealth,
-  useMetrics,
+  useSystem,
   useOnline,
   useSummary,
   useUsage,
@@ -25,28 +26,50 @@ export default function Overview() {
   const summary = useSummary();
   const health = useHealth();
   const failover = useFailover();
-  const metrics = useMetrics("1h");
+  const system = useSystem();
   const usage = useUsage();
   const audit = useAudit(15);
 
   const online = useOnline(300);
-  const samples = metrics.data?.samples ?? [];
+  const hasActivity = online.isSuccess && !online.data.unavailable;
+  // Keep the most recent five minutes locally. Analytics retains historical views.
+  const [history, setHistory] = useState<NonNullable<typeof system.data>[]>([]);
+  useEffect(() => {
+    const current = system.data;
+    if (!current) return;
+    setHistory((prev) =>
+      prev.at(-1)?.updated_at === current.updated_at ? prev : [...prev.slice(-59), current],
+    );
+  }, [system.data]);
+  const samples = history.map((current, i) => {
+    const previous = history[i - 1];
+    const elapsed = current.updated_at - (previous?.updated_at ?? current.updated_at);
+    function rate(key: "tx_bytes" | "rx_bytes") {
+      if (!(elapsed > 0)) return 0;
+      return (
+        current.tunnels?.reduce((total, tunnel) => {
+          const last = previous.tunnels?.find((p) => p.name === tunnel.name);
+          return total + (last ? (Math.max(0, tunnel[key] - last[key]) * 8) / elapsed : 0);
+        }, 0) ?? 0
+      );
+    }
+    return {
+      t: current.updated_at,
+      v: {
+        cpu_pct: current.cpu.percent,
+        ram_pct: current.ram.percent,
+        ram_used: current.ram.used_bytes,
+        tunnel_all_tx_bps: rate("tx_bytes"),
+        tunnel_all_rx_bps: rate("rx_bytes"),
+      },
+    };
+  });
   const latest = samples[samples.length - 1];
   const cpuSeries = samples.map((s) => ({ t: s.t, v: s.v.cpu_pct ?? 0 }));
   const ramSeries = samples.map((s) => ({ t: s.t, v: s.v.ram_pct ?? 0 }));
 
-  // Sum tunnel rates
-  function rateSeries(direction: "rx" | "tx") {
-    return samples.map((s) => {
-      let total = 0;
-      Object.entries(s.v).forEach(([k, v]) => {
-        if (k.startsWith("tunnel_") && k.endsWith(`_${direction}_bps`)) total += v;
-      });
-      return { t: s.t, v: total };
-    });
-  }
-  const rxSeries = rateSeries("rx");
-  const txSeries = rateSeries("tx");
+  const rxSeries = samples.map(({ t, v }) => ({ t, v: v.tunnel_all_rx_bps }));
+  const txSeries = samples.map(({ t, v }) => ({ t, v: v.tunnel_all_tx_bps }));
   const latestRx = rxSeries[rxSeries.length - 1]?.v ?? 0;
   const latestTx = txSeries[txSeries.length - 1]?.v ?? 0;
 
@@ -86,7 +109,7 @@ export default function Overview() {
         />
         <KPICard
           label="Inbound"
-          value={bps(latestRx)}
+          value={samples.length > 1 ? bps(latestRx) : "—"}
           hint="now"
           series={rxSeries}
           icon={<ArrowDown size={14} />}
@@ -94,7 +117,7 @@ export default function Overview() {
         />
         <KPICard
           label="Outbound"
-          value={bps(latestTx)}
+          value={samples.length > 1 ? bps(latestTx) : "—"}
           hint="now"
           series={txSeries}
           icon={<ArrowUp size={14} />}
@@ -102,8 +125,12 @@ export default function Overview() {
         />
         <KPICard
           label="Online users"
-          value={online.data?.users.length ?? 0}
-          hint={`${online.data?.active_tcp_sessions ?? 0} active sessions · ${online.data?.unique_client_ips ?? 0} IPs`}
+          value={hasActivity ? online.data.users.length : "—"}
+          hint={
+            !hasActivity
+              ? "Activity unavailable"
+              : `${online.data?.active_tcp_sessions ?? 0} active sessions · ${online.data?.unique_client_ips ?? 0} IPs`
+          }
           icon={<UsersIcon size={14} />}
           tone="ok"
         />
@@ -119,12 +146,16 @@ export default function Overview() {
       <section className="panel mb-6">
         <div className="border-border dark:border-border-dark flex items-center justify-between border-b px-5 py-3">
           <h2 className="text-sm font-semibold tracking-tight">Online users (last 5 min)</h2>
-          <span className="text-muted dark:text-muted-dark text-xs">live from xray logs</span>
+          <span className="text-muted dark:text-muted-dark text-xs">
+            {hasActivity && "live from xray logs"}
+          </span>
         </div>
         <div className="divide-border dark:divide-border-dark divide-y">
           {(online.data?.users ?? []).length === 0 && (
             <div className="text-muted dark:text-muted-dark px-5 py-6 text-sm">
-              No users active in the last 5 minutes.
+              {hasActivity
+                ? "No users active in the last 5 minutes."
+                : "Activity data is unavailable."}
             </div>
           )}
           {(online.data?.users ?? []).map((u) => (

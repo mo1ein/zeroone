@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/amirrezakm/zeroone/internal/stack"
 	"github.com/amirrezakm/zeroone/internal/system"
 )
+
+var applyMu sync.Mutex
 
 type ApplyPlan struct {
 	ConfigPath string `json:"config_path"`
@@ -32,10 +35,12 @@ var activeRestarter Restarter = systemctlRestarter{}
 
 // SetRestarter overrides the default systemctl-backed restarter. Called
 // once during daemon startup when -manage-xray is set.
-func SetRestarter(r Restarter) {
+func SetRestarter(r Restarter) Restarter {
+	previous := activeRestarter
 	if r != nil {
 		activeRestarter = r
 	}
+	return previous
 }
 
 // BinaryResolver returns the runtime xray binary path. The default
@@ -142,6 +147,8 @@ func (m Manager) Plan(ctx context.Context, cfg stack.Config) (ApplyPlan, []byte,
 }
 
 func (m Manager) Apply(ctx context.Context, cfg stack.Config) (ApplyPlan, error) {
+	applyMu.Lock()
+	defer applyMu.Unlock()
 	plan, rendered, err := m.Plan(ctx, cfg)
 	if err != nil {
 		return ApplyPlan{}, err
@@ -185,6 +192,8 @@ func (m Manager) Apply(ctx context.Context, cfg stack.Config) (ApplyPlan, error)
 // edit is transient: the next stack-based Apply regenerates xray.json from
 // stack.json and overwrites it.
 func (m Manager) ApplyRaw(ctx context.Context, cfg stack.Config, rendered []byte) (ApplyPlan, error) {
+	applyMu.Lock()
+	defer applyMu.Unlock()
 	plan := ApplyPlan{ConfigPath: cfg.Server.XrayConfigPath}
 	if err := m.Validate(ctx, cfg, rendered); err != nil {
 		return plan, err

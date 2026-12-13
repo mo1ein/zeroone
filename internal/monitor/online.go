@@ -34,6 +34,7 @@ type IPDetail struct {
 }
 
 type OnlineSnapshot struct {
+	Unavailable       bool         `json:"unavailable,omitempty"`
 	WindowSeconds     int          `json:"window_seconds"`
 	GeneratedAt       int64        `json:"generated_at"`
 	Users             []OnlineUser `json:"users"`

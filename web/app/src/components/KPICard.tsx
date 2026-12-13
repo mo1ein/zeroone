@@ -1,5 +1,4 @@
 import { ReactNode } from "react";
-import { ResponsiveContainer, AreaChart, Area } from "recharts";
 
 type Series = { t: number; v: number }[];
 
@@ -36,25 +35,36 @@ export default function KPICard({
       {hint && <div className="kpi-foot mt-1">{hint}</div>}
       {series && series.length > 1 && (
         <div className="-mx-5 mt-3 -mb-5 h-12">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={series} margin={{ top: 0, right: 0, bottom: 0, left: 0 }}>
-              <defs>
-                <linearGradient id={`grad-${label}`} x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor={stroke} stopOpacity={0.35} />
-                  <stop offset="100%" stopColor={stroke} stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <Area
-                dataKey="v"
-                stroke={stroke}
-                strokeWidth={1.5}
-                fill={`url(#grad-${label})`}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+          <Sparkline series={series} stroke={stroke} />
         </div>
       )}
     </div>
+  );
+}
+
+// Keep the overview independent of the analytics library.
+function Sparkline({ series, stroke }: { series: Series; stroke: string }) {
+  const values = series.map(({ v }) => v);
+  const max = Math.max(1, ...values);
+  const points = values
+    .map((v, i) => (100 * i) / (values.length - 1) + "," + (46 - (44 * v) / max))
+    .join(" ");
+  return (
+    <svg
+      viewBox="0 0 100 48"
+      preserveAspectRatio="none"
+      width="100%"
+      height="100%"
+      aria-hidden="true"
+    >
+      <polygon points={"0,48 " + points + " 100,48"} fill={stroke} fillOpacity={0.1} />
+      <polyline
+        points={points}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.5"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
   );
 }

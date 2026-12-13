@@ -1,10 +1,10 @@
-export function bytes(value: number): string {
+export function bytes(value: number, base: 1000 | 1024 = 1024): string {
   if (!isFinite(value) || value <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let n = value;
   let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
+  while (n >= base && i < units.length - 1) {
+    n /= base;
     i++;
   }
   return `${n.toFixed(i ? 1 : 0)} ${units[i]}`;

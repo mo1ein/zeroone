@@ -10,7 +10,7 @@ export type Me = {
 };
 
 export function fetchMe(): Promise<Me> {
-  return api<Me>("/api/me");
+  return api<Me>("/api/me", { signal: AbortSignal.timeout(10000) });
 }
 
 export function login(username: string, password: string) {

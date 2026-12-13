@@ -4,9 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <link rel="preconnect" href="https://rsms.me" />
-    <link rel="stylesheet" href="https://rsms.me/inter/inter.css" />
-    <title>Zeroone</title>
+    <title>ZeroOne</title>
     <script>
       try {
         const stored = localStorage.getItem("zo-theme");
@@ -14,11 +12,238 @@
           ? stored === "dark"
           : window.matchMedia("(prefers-color-scheme: dark)").matches;
         if (dark) document.documentElement.classList.add("dark");
-      } catch (e) {}
+      } catch {}
     </script>
+    <style>
+      #start {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        overflow: auto;
+        background: #f5f6f8;
+        color: #111827;
+        font:
+          14px system-ui,
+          sans-serif;
+        padding: 24px;
+        color-scheme: light;
+      }
+      #start section {
+        box-sizing: border-box;
+        width: min(100%, 380px);
+        padding: 28px;
+        border-radius: 14px;
+        border: 1px solid #e5e7eb;
+        box-shadow: 0 6px 24px #1417200c;
+        background: white;
+      }
+      #start h1 {
+        font-size: 21px;
+        font-weight: 650;
+        margin: 0 0 4px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      #start h1 span {
+        display: inline-grid;
+        place-items: center;
+        color: white;
+        background: #ef7720;
+        border-radius: 7px;
+        width: 30px;
+        height: 30px;
+        font-size: 18px;
+      }
+      #start p {
+        margin: 14px 0 0;
+        line-height: 1.55;
+        color: #526174;
+      }
+      #start label {
+        display: block;
+        margin-top: 18px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      #start input,
+      #start button {
+        font: inherit;
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 7px;
+        box-sizing: border-box;
+      }
+      #start input {
+        margin-top: 7px;
+        border: 1px solid #cad1dc;
+        background: transparent;
+        color: inherit;
+      }
+      #start :focus-visible {
+        outline: 2px solid #f38020;
+        outline-offset: 2px;
+      }
+      #start button {
+        cursor: pointer;
+        border: none;
+        background: #ef7720;
+        color: #17191e;
+        margin-top: 20px;
+        font-weight: 600;
+      }
+      #start button:disabled {
+        opacity: 0.6;
+        cursor: progress;
+      }
+      #start [hidden] {
+        display: none;
+      }
+      #start #warning {
+        color: #b91c1c;
+      }
+      .dark #start {
+        color-scheme: dark;
+        background: #0f1115;
+        color: #e7e9ee;
+      }
+      .dark #start section {
+        background: #17191e;
+        border-color: #262931;
+      }
+      .dark #start input {
+        border-color: #505561;
+      }
+      .dark #start p {
+        color: #aab2c0;
+      }
+      .dark #start #warning {
+        color: #fca5a5;
+      }
+      #source {
+        position: fixed;
+        bottom: 2px;
+        right: 6px;
+        color: #758296;
+        font: 11px system-ui;
+      }
+    </style>
   </head>
   <body class="h-full">
-    <div id="app" class="h-full"></div>
+    <div id="app">
+      <div id="start">
+        <section>
+          <h1><span aria-hidden="true">Z</span>ZeroOne</h1>
+          <p role="status" id="status">Checking your session…</p>
+          <form id="signin" method="post" hidden>
+            <label
+              >Username<input
+                id="account"
+                required
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+            /></label>
+            <label
+              >Password<input id="secret" type="password" required autocomplete="current-password"
+            /></label>
+            <p id="warning" role="alert" hidden></p>
+            <button type="submit">Sign in</button>
+          </form>
+          <button type="button" id="retry" hidden>Retry</button>
+          <noscript>Enable JavaScript to open ZeroOne.</noscript>
+        </section>
+      </div>
+      <a id="source" href="https://github.com/amirrezakm/zeroone">ZeroOne source · AGPL</a>
+    </div>
+    <script>
+      // Start authentication without waiting for any external script or font.
+      window.panelReady = new Promise((resolve) => {
+        const form = document.getElementById("signin");
+        const submit = form.querySelector("button");
+        const status = document.getElementById("status");
+        const warning = document.getElementById("warning");
+        const retry = document.getElementById("retry");
+        const secret = document.getElementById("secret");
+        retry.onclick = () => location.reload();
+        function showRetry(message) {
+          status.textContent = message;
+          retry.hidden = false;
+        }
+        async function request(url, options = {}) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 9000);
+          try {
+            const response = await fetch(url, {
+              cache: "no-store",
+              credentials: "same-origin",
+              mode: "same-origin",
+              redirect: "error",
+              signal: controller.signal,
+              ...options,
+            });
+            if (response.status === 401) return null;
+            if (!response.ok) throw Error();
+            const data = await response.json();
+            if (!data.ok) throw Error();
+            return data;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        function openPanel(me) {
+          form.hidden = true;
+          status.textContent = "Opening the dashboard…";
+          setTimeout(
+            () => showRetry("The dashboard download is taking longer than expected."),
+            12000,
+          );
+          resolve(me);
+        }
+        form.onsubmit = async (event) => {
+          event.preventDefault();
+          if (submit.disabled) return;
+          submit.disabled = true;
+          warning.hidden = true;
+          submit.textContent = "Signing in…";
+          try {
+            const username = document.getElementById("account").value.trim();
+            const body = JSON.stringify({ username, password: secret.value });
+            secret.value = "";
+            const result = await request("/api/login", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body,
+            });
+            if (!result) {
+              warning.textContent = "Check your username and password.";
+              warning.hidden = false;
+              secret.focus();
+              return;
+            }
+            const me = await request("/api/me");
+            if (me?.auth !== "session") throw Error();
+            openPanel(me);
+          } catch {
+            warning.textContent =
+              "Could not verify the session. Check your connection and cookies, then try again.";
+            warning.hidden = false;
+          } finally {
+            submit.disabled = false;
+            submit.textContent = "Sign in";
+          }
+        };
+        request("/api/me")
+          .then((me) => {
+            if (!me) throw Error();
+            if (me.auth || me.bootstrap_needed) return openPanel(me);
+            status.textContent = "Sign in to the control panel";
+            form.hidden = false;
+          })
+          .catch(() => showRetry("Could not reach the panel. Check your connection and retry."));
+      });
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

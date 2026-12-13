@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>{{.Email}} · ZeroOne</title>
+<title>{{.Email}}</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -72,8 +72,8 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Hi {{.Email}}</h1>
-  <p class="sub">Your subscription dashboard — usage, connection link, and import instructions.</p>
+  <h1>{{if not .Branded}}Hi {{end}}{{.Email}}</h1>
+  <p class="sub">View your usage, copy the subscription URL or scan the QR code.</p>
 
   <div class="card">
     <h2>Account</h2>
@@ -102,7 +102,7 @@
   <div class="card">
     <h2>Subscription URL</h2>
     <div class="copyrow">
-      <input id="suburl" readonly value="{{.BaseURL}}/sub/{{.Token}}">
+      <input id="suburl" readonly value="{{.SubscriptionURL}}">
       <button class="btn" onclick="copy('suburl', this)">Copy</button>
     </div>
     <div class="qr"><canvas id="qr"></canvas></div>
@@ -219,7 +219,7 @@
       <ol>
         <li>Tap <b>Add to Clash</b> above to install the profile in one tap.</li>
         <li>Or open the app → <b>Profiles</b> → <b>New Profile from URL</b> and paste the URL.</li>
-        <li>Select the <b>ZeroOne</b> group and choose a server inside it.</li>
+        <li>Select the <b>{{.Email}}</b> group and choose a server inside it.</li>
       </ol>
     </details>
   </div>
@@ -258,11 +258,11 @@ function b64url(s) {
 
 const SHORTCUTS = {
   hiddify:      "hiddify://install-config?url=" + encodeURIComponent(subURL),
-  clash:        "clash://install-config?url=" + encodeURIComponent(subURL) + "&name=ZeroOne",
+  clash:        "clash://install-config?url=" + encodeURIComponent(subURL) + "&name=" + encodeURIComponent(D.Email),
   shadowrocket: "sub://" + b64url(subURL),
   streisand:    "streisand://import/" + subURL,
-  nekobox:      "sn://subscription?url=" + b64url(subURL) + "&name=ZeroOne",
-  karing:       "karing://install-config?url=" + encodeURIComponent(subURL) + "&name=ZeroOne",
+  nekobox:      "sn://subscription?url=" + b64url(subURL) + "&name=" + encodeURIComponent(D.Email),
+  karing:       "karing://install-config?url=" + encodeURIComponent(subURL) + "&name=" + encodeURIComponent(D.Email),
 };
 for (const [k, href] of Object.entries(SHORTCUTS)) {
   document.querySelectorAll('a[data-scheme="' + k + '"]').forEach(a => a.href = href);

@@ -2,6 +2,7 @@ package xray
 
 import (
 	"net"
+	"os"
 	"strconv"
 
 	"github.com/amirrezakm/zeroone/internal/stack"
@@ -20,8 +21,12 @@ func Generate(cfg stack.Config) Object {
 		}
 		unlimited = append(unlimited, Object{"id": u.UUID, "email": u.Email})
 	}
+	wsListen := os.Getenv("ZEROONE_WS_BIND")
+	if wsListen == "" {
+		wsListen = "0.0.0.0"
+	}
 	inbounds := []Object{
-		vlessWSInbound("vless-public", cfg.Xray.Inbounds.VLESSWSPort, "0.0.0.0", unlimited, "/vless", true),
+		vlessWSInbound("vless-public", cfg.Xray.Inbounds.VLESSWSPort, wsListen, unlimited, "/vless", true),
 	}
 	for _, socks := range cfg.Xray.Inbounds.PublicSOCKS {
 		inbounds = append(inbounds, socksInbound(socks))
@@ -43,6 +48,24 @@ func Generate(cfg stack.Config) Object {
 	if sp := snispoofOutbound(cfg.SNISpoof); sp != nil {
 		outbounds = append(outbounds, sp)
 	}
+	rules := routingRules(cfg)
+	extra := stack.LoadExtraProfiles()
+	if extra.TestExit.UUID != "" && extra.TestExit.Tag == "test-exit" {
+		var clients []Object
+		for _, u := range cfg.Xray.Users {
+			bundled := u.FullBundle && u.Enabled && u.BandwidthPort == 0 && os.Getenv("ZEROONE_BUNDLES") != ""
+			if !extra.Matches(u) && !bundled {
+				continue
+			}
+			// A second transport uses the same email so StatsService accounts for both routes.
+			clients = append(clients, Object{"id": u.UUID, "email": u.Email})
+		}
+		if len(clients) > 0 {
+			inbounds = append(inbounds, vlessWSInbound("test-entry", 18083, "127.0.0.1", clients, "/alternate", false))
+			outbounds = append(outbounds, vlessOutbound(extra.TestExit))
+			rules = append([]Object{{"type": "field", "inboundTag": []string{"test-entry"}, "outboundTag": "test-exit"}}, rules...)
+		}
+	}
 	return Object{
 		"log":   Object{"loglevel": cfg.Xray.LogLevel},
 		"dns":   Object{"hosts": cfg.Xray.DNSHosts, "queryStrategy": "UseIPv4", "servers": cfg.Xray.DNSServers},
@@ -59,7 +82,7 @@ func Generate(cfg stack.Config) Object {
 		},
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
-		"routing":   Object{"domainStrategy": "IPIfNonMatch", "rules": routingRules(cfg)},
+		"routing":   Object{"domainStrategy": "IPIfNonMatch", "rules": rules},
 	}
 }
 

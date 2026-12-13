@@ -484,6 +484,10 @@ type SOCKSInbound struct {
 }
 
 type User struct {
+	FullBundle  bool  `json:"full_bundle,omitempty"`
+	ServiceGB   int64 `json:"service_gb,omitempty"`
+	ServiceDays int64 `json:"service_days,omitempty"`
+
 	Email         string `json:"email"`
 	UUID          string `json:"uuid"`
 	Enabled       bool   `json:"enabled"`

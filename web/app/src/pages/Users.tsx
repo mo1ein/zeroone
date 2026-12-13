@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "wouter";
 import {
   Ban,
   Copy,
@@ -20,36 +20,31 @@ import {
   Unplug,
   X,
 } from "lucide-react";
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import QRCode from "qrcode";
+const qrCode = async (value: string) =>
+  (await import("qrcode")).default.toDataURL(value, { width: 220, margin: 1 });
 import PageHeader from "../components/PageHeader";
 import StatusPill from "../components/StatusPill";
 import {
   useApplyBandwidth,
   useApplyQuota,
-  useMetrics,
   useOnline,
   useResetUsage,
   useSyncUsage,
   useSummary,
   useUsage,
-  useUserBandwidth,
 } from "../api/hooks";
 import { post, put, del } from "../api/client";
 import { copyText } from "../lib/clipboard";
 import { useToast } from "../components/Toast";
 import { useQueryClient } from "@tanstack/react-query";
-import { bytes, formatTime, formatTimeShort, relativeTime } from "../lib/format";
+import { bytes, formatTime, relativeTime } from "../lib/format";
 import type { UserItem } from "../api/types";
 import type { OnlineUser } from "../api/hooks";
+
+// The limits editor saves decimal GB. Use the same units for usage and caps.
+const quotaBytes = (value: number) => bytes(value, 1000);
+
+const UserProtocols = lazy(() => import("./UserProtocols"));
 
 type FilterKind = "all" | "online" | "enabled" | "disabled" | "banned" | "over_quota";
 
@@ -57,11 +52,24 @@ export default function Users() {
   const summary = useSummary();
   const usage = useUsage();
   const online = useOnline(300);
+  const hasActivity = online.isSuccess && !online.data.unavailable;
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const [filter, setFilter] = useState<FilterKind>("all");
-  const [drawer, setDrawer] = useState<UserItem | null>(null);
+  const [opened, setDrawer] = useState<UserItem | null>(null);
+  const target = params.get("user");
+  const drawer =
+    opened ?? (target ? summary.data?.user_items.find((u) => u.email === target) : null);
+  function closeDrawer() {
+    setDrawer(null);
+    if (target) {
+      const next = new URLSearchParams(params);
+      next.delete("user");
+      next.delete("group");
+      setParams(next, { replace: true });
+    }
+  }
   const [adding, setAdding] = useState(false);
 
   // Prefer the cumulative used_bytes from summary (synced into stack state),
@@ -87,7 +95,7 @@ export default function Users() {
     let list = summary.data?.user_items ?? [];
     if (q) list = list.filter((u) => u.email.toLowerCase().includes(q.toLowerCase()));
     const now = Date.now() / 1000;
-    if (filter === "online") list = list.filter((u) => onlineMap.has(u.email));
+    if (filter === "online" && hasActivity) list = list.filter((u) => onlineMap.has(u.email));
     if (filter === "enabled")
       list = list.filter((u) => u.enabled && !(u.banned_until && u.banned_until > now));
     if (filter === "disabled") list = list.filter((u) => !u.enabled);
@@ -95,7 +103,7 @@ export default function Users() {
     if (filter === "over_quota")
       list = list.filter((u) => u.quota_bytes > 0 && (usageMap.get(u.email) ?? 0) > u.quota_bytes);
     return list;
-  }, [summary.data, q, filter, usageMap, onlineMap]);
+  }, [summary.data, q, filter, usageMap, onlineMap, hasActivity]);
 
   function setQ(value: string) {
     const next = new URLSearchParams(params);
@@ -108,7 +116,7 @@ export default function Users() {
     <>
       <PageHeader
         title="Users"
-        subtitle={`${summary.data?.users ?? 0} total · ${(summary.data?.user_items ?? []).filter((u) => u.enabled).length} enabled · ${onlineMap.size} online (5m)`}
+        subtitle={`${summary.data?.users ?? 0} total · ${(summary.data?.user_items ?? []).filter((u) => u.enabled).length} enabled · ${hasActivity ? onlineMap.size + " online (5m)" : "Activity unavailable"}`}
         actions={
           <div className="flex items-center gap-2">
             <UsageBulkActions allowApply={summary.data?.allow_apply} />
@@ -122,18 +130,22 @@ export default function Users() {
       <section className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat
           label="Online users (5m)"
-          value={onlineMap.size}
-          foot={`${online.data?.unique_client_ips ?? 0} unique IPs`}
+          value={hasActivity ? onlineMap.size : "—"}
+          foot={
+            !hasActivity
+              ? "Activity unavailable"
+              : `${online.data?.unique_client_ips ?? 0} unique IPs`
+          }
           tone="ok"
         />
         <Stat
           label="Devices online (5m)"
-          value={(online.data?.users ?? []).reduce((n, u) => n + u.ips.length, 0)}
+          value={!hasActivity ? "—" : online.data.users.reduce((n, u) => n + u.ips.length, 0)}
           foot="distinct client IPs across active users"
         />
         <Stat
           label="Connections (5m)"
-          value={online.data?.total_connections ?? 0}
+          value={hasActivity ? online.data.total_connections : "—"}
           foot="new flows accepted"
         />
         <Stat
@@ -170,6 +182,7 @@ export default function Users() {
               (f) => (
                 <button
                   key={f}
+                  disabled={f === "online" && !hasActivity}
                   onClick={() => setFilter(f)}
                   className={`pill ${filter === f ? "pill-ok" : "text-muted"}`}
                 >
@@ -201,6 +214,7 @@ export default function Users() {
                   key={u.email}
                   u={u}
                   usageBytes={usageMap.get(u.email) ?? 0}
+                  hasActivity={hasActivity}
                   onlineEntry={onlineMap.get(u.email)}
                   onOpen={() => setDrawer(u)}
                 />
@@ -212,14 +226,25 @@ export default function Users() {
 
       {drawer && (
         <UserDrawer
-          user={drawer}
+          user={summary.data?.user_items.find((u) => u.email === drawer.email) ?? drawer}
           usageBytes={usageMap.get(drawer.email) ?? 0}
           onlineEntry={onlineMap.get(drawer.email)}
-          onClose={() => setDrawer(null)}
+          onClose={closeDrawer}
           onChanged={() => qc.invalidateQueries()}
         />
       )}
-      {adding && <AddUserDialog onClose={() => setAdding(false)} />}
+      {adding && (
+        <AddUserDialog
+          onClose={() => setAdding(false)}
+          onAdded={(email) =>
+            setDrawer(
+              qc
+                .getQueryData<typeof summary.data>(["summary"])
+                ?.user_items.find((u) => u.email === email) ?? null,
+            )
+          }
+        />
+      )}
     </>
   );
 }
@@ -277,84 +302,7 @@ function UsageBulkActions({ allowApply }: { allowApply?: boolean }) {
   );
 }
 
-function LiveBandwidthChart({ email }: { email: string }) {
-  const live = useUserBandwidth();
-  const metrics = useMetrics("1h");
-  const cur = live.data?.users?.[email];
-  const series = (metrics.data?.samples ?? [])
-    .map((s) => ({
-      t: s.t,
-      up: s.v[`user_${email}_uplink_bps`] ?? 0,
-      down: s.v[`user_${email}_downlink_bps`] ?? 0,
-    }))
-    .filter((p) => p.up > 0 || p.down > 0);
-  const fmtBps = (bps: number) =>
-    bps > 1_000_000
-      ? `${(bps / 1_000_000).toFixed(1)} Mbps`
-      : bps > 1000
-        ? `${(bps / 1000).toFixed(1)} Kbps`
-        : `${bps.toFixed(0)} bps`;
-  return (
-    <div className="border-border dark:border-border-dark rounded-lg border">
-      <div className="border-border text-muted dark:border-border-dark flex items-center justify-between border-b px-4 py-2 text-xs font-semibold tracking-wider uppercase">
-        <span>Live bandwidth</span>
-        {cur && (
-          <span className="text-muted font-mono tracking-normal normal-case">
-            ↓ {fmtBps(cur.downlink_bps)} · ↑ {fmtBps(cur.uplink_bps)}
-          </span>
-        )}
-      </div>
-      <div className="h-40 px-2 py-1">
-        {series.length < 2 ? (
-          <div className="text-muted dark:text-muted-dark flex h-full items-center justify-center text-xs">
-            Collecting samples — bandwidth refreshes every 60s.
-          </div>
-        ) : (
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={series}>
-              <CartesianGrid stroke="rgba(125,125,135,.15)" vertical={false} />
-              <XAxis
-                dataKey="t"
-                tickFormatter={formatTimeShort}
-                fontSize={10}
-                stroke="rgba(125,125,135,.7)"
-              />
-              <YAxis
-                fontSize={10}
-                stroke="rgba(125,125,135,.7)"
-                width={48}
-                tickFormatter={fmtBps}
-              />
-              <Tooltip
-                labelFormatter={(v) => formatTimeShort(Number(v))}
-                formatter={(v) => fmtBps(Number(v))}
-                contentStyle={{ borderRadius: 8 }}
-              />
-              <Line
-                dataKey="down"
-                name="↓"
-                type="monotone"
-                stroke="#1a7fbf"
-                strokeWidth={1.5}
-                dot={false}
-                isAnimationActive={false}
-              />
-              <Line
-                dataKey="up"
-                name="↑"
-                type="monotone"
-                stroke="#f38020"
-                strokeWidth={1.5}
-                dot={false}
-                isAnimationActive={false}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        )}
-      </div>
-    </div>
-  );
-}
+const LiveBandwidthChart = lazy(() => import("../components/LiveBandwidthChart"));
 
 function Stat({
   label,
@@ -383,11 +331,13 @@ function Stat({
 }
 
 function UserRow({
+  hasActivity,
   u,
   usageBytes,
   onlineEntry,
   onOpen,
 }: {
+  hasActivity: boolean;
   u: UserItem;
   usageBytes: number;
   onlineEntry?: OnlineUser;
@@ -412,6 +362,15 @@ function UserRow({
         <div className="text-muted dark:text-muted-dark font-mono text-xs">
           {u.uuid.slice(0, 8)}…
         </div>
+        <button
+          className="text-accent mt-1 block text-left text-xs font-medium"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen();
+          }}
+        >
+          Assign protocols
+        </button>
       </div>
       <div>
         {banned ? (
@@ -464,14 +423,18 @@ function UserRow({
             );
           })()
         ) : (
-          <span className="text-muted dark:text-muted-dark">offline</span>
+          <span className="text-muted dark:text-muted-dark">
+            {hasActivity ? "offline" : "unavailable"}
+          </span>
         )}
       </div>
       <div className={overQuota ? "text-bad dark:text-bad-dark" : ""}>
-        <div className="font-medium">{bytes(usageBytes)}</div>
+        <div className="font-medium">{quotaBytes(usageBytes)}</div>
         {u.quota_bytes > 0 ? (
           <>
-            <div className="text-muted dark:text-muted-dark text-xs">of {bytes(u.quota_bytes)}</div>
+            <div className="text-muted dark:text-muted-dark text-xs">
+              of {quotaBytes(u.quota_bytes)}
+            </div>
             <div className="bg-bg dark:bg-bg-dark mt-1 h-1 overflow-hidden rounded-full">
               <div
                 className="h-full"
@@ -571,7 +534,14 @@ function UserDrawer({
           ))}
         </div>
         <div className="p-5">
-          {tab === "connect" && <ConnectTab user={user} />}
+          {tab === "connect" && (
+            <>
+              <Suspense fallback={<p>Loading protocol groups…</p>}>
+                <UserProtocols key={user.email} email={user.email} />
+              </Suspense>
+              <ConnectTab user={user} />
+            </>
+          )}
           {tab === "activity" && (
             <ActivityTab user={user} usageBytes={usageBytes} onlineEntry={onlineEntry} />
           )}
@@ -597,16 +567,16 @@ function ConnectTab({ user }: { user: UserItem }) {
   const primaryPortal =
     user.portal_urls?.find((p) => p.host.startsWith("https://")) ?? user.portal_urls?.[0];
   useEffect(() => {
-    user.links.forEach(async (l) => {
+    user.links?.forEach(async (l) => {
       try {
-        const dataUrl = await QRCode.toDataURL(l.url, { width: 220, margin: 1 });
+        const dataUrl = await qrCode(l.url);
         setQrs((q) => ({ ...q, [l.name]: dataUrl }));
       } catch {
         /* skip */
       }
     });
     if (primaryPortal) {
-      QRCode.toDataURL(primaryPortal.portal, { width: 220, margin: 1 })
+      qrCode(primaryPortal.portal)
         .then((dataUrl) => setQrs((q) => ({ ...q, __portal: dataUrl })))
         .catch(() => {
           /* skip */
@@ -685,7 +655,7 @@ function ConnectTab({ user }: { user: UserItem }) {
           </details>
         </div>
       )}
-      {user.links.map((l) => (
+      {user.links?.map((l) => (
         <div key={l.name} className="border-border dark:border-border-dark rounded-lg border p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-semibold">{l.name}</span>
@@ -724,6 +694,9 @@ function ActivityTab({
 }) {
   const toast = useToast();
   const [pending, setPending] = useState(false);
+  const [chart, setChart] = useState(false);
+  const online = useOnline(300);
+  const hasActivity = online.isSuccess && !online.data.unavailable;
   const devices = onlineEntry?.ips.length ?? 0;
   const cap = user.max_sessions ?? 0;
   const overCap = cap > 0 && devices > cap;
@@ -757,22 +730,42 @@ function ActivityTab({
       <div className="grid grid-cols-3 gap-3">
         <Stat
           label="Devices online (5m)"
-          value={cap > 0 ? `${devices} / ${cap}` : devices}
-          foot={cap > 0 ? (overCap ? "over device limit" : "within limit") : "no device cap set"}
+          value={!hasActivity ? "—" : cap > 0 ? `${devices} / ${cap}` : devices}
+          foot={
+            !hasActivity
+              ? "Activity unavailable"
+              : cap > 0
+                ? overCap
+                  ? "over device limit"
+                  : "within limit"
+                : "no device cap set"
+          }
           tone={overCap ? "bad" : "ok"}
         />
         <Stat
           label="Connections /5m"
-          value={onlineEntry?.connections ?? 0}
-          foot={`≈ ${(onlineEntry?.connections_per_min ?? 0).toFixed(1)}/min`}
+          value={hasActivity ? (onlineEntry?.connections ?? 0) : "—"}
+          foot={
+            !hasActivity
+              ? "Activity unavailable"
+              : `≈ ${(onlineEntry?.connections_per_min ?? 0).toFixed(1)}/min`
+          }
         />
         <Stat
           label="Used (cumulative)"
-          value={bytes(usageBytes)}
-          foot={user.quota_bytes ? `of ${bytes(user.quota_bytes)} quota` : "unlimited"}
+          value={quotaBytes(usageBytes)}
+          foot={user.quota_bytes ? `of ${quotaBytes(user.quota_bytes)} quota` : "unlimited"}
         />
       </div>
-      <LiveBandwidthChart email={user.email} />
+      {chart ? (
+        <Suspense fallback={<p>Loading bandwidth…</p>}>
+          <LiveBandwidthChart email={user.email} />
+        </Suspense>
+      ) : (
+        <button className="btn" type="button" onClick={() => setChart(true)}>
+          View live bandwidth
+        </button>
+      )}
       <div className="border-border dark:border-border-dark flex items-center justify-between gap-3 rounded-lg border p-3">
         <div>
           <div className="font-semibold">Drop active sessions</div>
@@ -1140,7 +1133,7 @@ function PeriodInput({
         {extra}
       </div>
       <div className="text-muted dark:text-muted-dark mt-2 text-xs">
-        Used so far this period: <span className="font-mono">{bytes(usedBytes)}</span>
+        Used so far this period: <span className="font-mono">{quotaBytes(usedBytes)}</span>
         {resetAt ? <> · next reset {relativeTime(resetAt)}</> : null}
         {note ? <> · {note}</> : null}
       </div>
@@ -1211,7 +1204,7 @@ function DangerTab({
         uuid: user.uuid,
         enabled: !user.enabled,
       });
-      toast.show(`User ${user.enabled ? "disabled" : "enabled"}`, "ok");
+      toast.show("Saved. Review pending changes before deployment.", "ok");
       onChanged();
     } catch (e: any) {
       toast.show(`Failed: ${e?.message}`, "bad");
@@ -1258,7 +1251,7 @@ function DangerTab({
           <Pencil size={14} /> Enable / disable
         </h3>
         <p className="text-muted dark:text-muted-dark mb-2 text-xs">
-          Disabled users cannot connect. State persists across restarts.
+          Saving changes the panel record. Review pending changes before deploying.
         </p>
         <button className="btn" onClick={toggleEnabled}>
           {user.enabled ? "Disable" : "Enable"}
@@ -1298,7 +1291,8 @@ function DangerTab({
           <Trash2 size={14} /> Delete user
         </h3>
         <p className="text-muted dark:text-muted-dark mb-2 text-xs">
-          Permanent. The connect links become invalid immediately.
+          Disable and apply revocation before deleting. Deleting a panel record alone can leave
+          saved profiles working.
         </p>
         <button className="btn btn-danger" onClick={remove}>
           Delete {user.email}
@@ -1308,7 +1302,13 @@ function DangerTab({
   );
 }
 
-function AddUserDialog({ onClose }: { onClose: () => void }) {
+function AddUserDialog({
+  onClose,
+  onAdded,
+}: {
+  onClose: () => void;
+  onAdded: (email: string) => void;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const [email, setEmail] = useState("");
@@ -1318,9 +1318,10 @@ function AddUserDialog({ onClose }: { onClose: () => void }) {
     setPending(true);
     try {
       await post("/api/users", { email });
-      toast.show("User added", "ok");
+      toast.show("User saved. Review deployment before sharing links.", "ok");
       await qc.invalidateQueries({ queryKey: ["summary"] });
       onClose();
+      onAdded(email);
     } catch (err: any) {
       toast.show(`Add failed: ${err?.message}`, "bad");
     } finally {

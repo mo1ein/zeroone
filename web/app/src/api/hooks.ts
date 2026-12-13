@@ -209,6 +209,7 @@ export type OnlineUser = {
   recent_destinations: string[];
 };
 export type OnlineSnapshot = {
+  unavailable?: boolean;
   window_seconds: number;
   generated_at: number;
   users: OnlineUser[];

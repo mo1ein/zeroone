@@ -91,6 +91,16 @@ func EncodeClash(all []links.Link) []byte {
 	buf.WriteString("proxies:\n")
 	names := make([]string, 0, len(all))
 	for _, l := range all {
+		if l.URIOnly {
+			continue
+		}
+		if l.Clash != nil {
+			if b, err := json.Marshal(l.Clash); err == nil {
+				fmt.Fprintf(&buf, "  - %s\n", b)
+				names = append(names, l.Name)
+			}
+			continue
+		}
 		p := parseLink(l.URL)
 		if p == nil {
 			continue
@@ -125,7 +135,11 @@ func EncodeClash(all []links.Link) []byte {
 			if p.sni != "" {
 				fmt.Fprintf(&buf, "    servername: %s\n", yamlString(p.sni))
 			}
-			fmt.Fprintf(&buf, "    client-fingerprint: %s\n", p.fingerprint())
+			if p.standardWS {
+				buf.WriteString("    alpn: [http/1.1]\n")
+			} else {
+				fmt.Fprintf(&buf, "    client-fingerprint: %s\n", p.fingerprint())
+			}
 			if p.reality {
 				fmt.Fprintf(&buf, "    reality-opts:\n")
 				fmt.Fprintf(&buf, "      public-key: %s\n", yamlString(p.pbk))
@@ -173,9 +187,20 @@ func EncodeClash(all []links.Link) []byte {
 // plus a `selector` outbound named "ZeroOne" wired as the default route.
 // This is what Hiddify and modern sing-box clients prefer.
 func EncodeSingBox(all []links.Link) []byte {
+	return encodeSingBox(all, false)
+}
+func encodeSingBox(all []links.Link, mobile bool) []byte {
 	outbounds := []map[string]any{}
 	tags := []string{}
 	for _, l := range all {
+		if l.URIOnly {
+			continue
+		}
+		if l.SingBox != nil {
+			tags = append(tags, l.Name)
+			outbounds = append(outbounds, l.SingBox)
+			continue
+		}
 		p := parseLink(l.URL)
 		if p == nil {
 			continue
@@ -237,6 +262,10 @@ func EncodeSingBox(all []links.Link) []byte {
 					"fingerprint": p.fingerprint(),
 				},
 			}
+			if p.standardWS {
+				delete(tls, "utls")
+				tls["alpn"] = []string{"http/1.1"}
+			}
 			if p.reality {
 				tls["reality"] = map[string]any{"enabled": true, "public_key": p.pbk, "short_id": p.sid}
 			}
@@ -258,6 +287,11 @@ func EncodeSingBox(all []links.Link) []byte {
 			"auto_detect_interface": true,
 		},
 	}
+	// IP-based profiles have no hostname bootstrap dependency. The default
+	// route should carry DNS traffic too, even on a broken mobile resolver.
+	if mobile {
+		delete(cfg["route"].(map[string]any), "rules")
+	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return b
 }
@@ -277,6 +311,7 @@ type parsed struct {
 	mode       string
 	flow       string
 	fp         string
+	standardWS bool
 	pbk        string
 	sid        string
 	upMbps     string
@@ -330,6 +365,10 @@ func parseLink(raw string) *parsed {
 	p.mode = q.Get("mode")
 	p.flow = q.Get("flow")
 	p.fp = q.Get("fp")
+	p.standardWS = q.Get("type") == "ws" && u.Port() == "8443" && q.Get("alpn") == "http/1.1"
+	if tr == "ws" && u.Port() == "443" && p.hostHeader == p.host && p.sni == p.host && p.path == "/connect" && p.fp == "" && q.Get("security") == "tls" {
+		p.standardWS = true
+	}
 	p.pbk = q.Get("pbk")
 	p.sid = q.Get("sid")
 	switch q.Get("security") {

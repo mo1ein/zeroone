@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation } from "wouter";
 import { useSummary } from "../api/hooks";
 import { Search, X } from "lucide-react";
 
@@ -8,7 +8,7 @@ type Item = { id: string; label: string; group: string; action: () => void };
 export default function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const navigate = useNavigate();
+  const [, navigate] = useLocation();
   const { data: summary } = useSummary();
 
   useEffect(() => {
@@ -28,8 +28,20 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         action: () => navigate("/analytics"),
       },
       { id: "nav-users", label: "Users", group: "Navigate", action: () => navigate("/users") },
+      {
+        id: "nav-protocols",
+        label: "Protocols and groups",
+        group: "Navigate",
+        action: () => navigate("/protocols"),
+      },
       { id: "nav-rules", label: "Rules", group: "Navigate", action: () => navigate("/rules") },
       { id: "nav-routes", label: "Routes", group: "Navigate", action: () => navigate("/routes") },
+      {
+        id: "nav-servers",
+        label: "Servers",
+        group: "Navigate",
+        action: () => navigate("/servers"),
+      },
       {
         id: "nav-tunnels",
         label: "Tunnels",

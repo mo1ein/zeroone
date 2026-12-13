@@ -177,13 +177,19 @@ func (s *Supervisor) terminate(grace time.Duration, exit <-chan error) {
 	}
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	select {
-	case <-exit:
+	case err := <-exit:
+		if err != nil {
+			s.Logger.Debug("xrayproc: process stopped", "err", err)
+		}
 		return
 	case <-time.After(grace):
 	}
 	_ = cmd.Process.Kill()
 	select {
-	case <-exit:
+	case err := <-exit:
+		if err != nil {
+			s.Logger.Debug("xrayproc: process stopped", "err", err)
+		}
 	case <-time.After(grace):
 	}
 }

@@ -92,6 +92,7 @@ export type ClientEndpointHealth = {
 
 export type Summary = {
   public_ip: string;
+  version?: string;
   client_endpoints: ClientEndpoint[];
   users: number;
   socks: number;

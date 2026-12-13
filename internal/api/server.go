@@ -3,14 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/amirrezakm/zeroone/internal/analytics"
@@ -38,6 +41,7 @@ import (
 )
 
 type Options struct {
+	Version            string
 	Metrics            *metrics.Store
 	Events             *events.Broker
 	Audit              *audit.Log
@@ -52,6 +56,8 @@ type Options struct {
 }
 
 type Server struct {
+	version            string
+	configMu           sync.RWMutex
 	cfg                stack.Config
 	configPath         string
 	allowApply         bool
@@ -73,7 +79,7 @@ func NewServer(cfg stack.Config, configPath string, allowApply bool) http.Handle
 }
 
 func NewServerWithOptions(cfg stack.Config, configPath string, allowApply bool, opts Options) http.Handler {
-	s := &Server{cfg: cfg, configPath: configPath, allowApply: allowApply,
+	s := &Server{version: opts.Version, cfg: cfg, configPath: configPath, allowApply: allowApply,
 		metrics: opts.Metrics, events: opts.Events, audit: opts.Audit, snapshots: opts.Snapshots,
 		presence: opts.Presence, destinations: opts.Destinations,
 		relayStore: opts.RelayStore, relaySupervisor: opts.RelaySupervisor,
@@ -83,6 +89,7 @@ func NewServerWithOptions(cfg stack.Config, configPath string, allowApply bool, 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/test/connect", s.testConnect)
 	mux.HandleFunc("GET /api/system", s.system)
+	mux.HandleFunc("GET /api/servers", s.servers)
 	mux.HandleFunc("GET /api/users/activity", s.userActivity)
 	mux.HandleFunc("GET /api/users/online", s.usersOnline)
 	mux.HandleFunc("GET /api/config/summary", s.summary)
@@ -114,6 +121,8 @@ func NewServerWithOptions(cfg stack.Config, configPath string, allowApply bool, 
 	mux.HandleFunc("POST /api/quota/apply", s.quotaApply)
 	mux.HandleFunc("GET /api/bandwidth/plan", s.bandwidthPlan)
 	mux.HandleFunc("POST /api/bandwidth/apply", s.bandwidthApply)
+	mux.HandleFunc("GET /api/users/deployment", s.userDeployment)
+	mux.HandleFunc("POST /api/users/deployment", s.userDeployment)
 	mux.HandleFunc("POST /api/users", s.addUser)
 	mux.HandleFunc("PUT /api/users", s.updateUser)
 	mux.HandleFunc("DELETE /api/users", s.deleteUser)
@@ -182,7 +191,33 @@ func NewServerWithOptions(cfg stack.Config, configPath string, allowApply bool, 
 	mux.HandleFunc("GET /me/", subscription.HandlePortal(subDeps))
 
 	mux.HandleFunc("GET /", s.ui)
-	return s.tokenAuth(mux)
+	return s.tokenAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// These two handlers never access the cached stack. A long-lived
+		// event stream must not prevent administrative writes.
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/api/events" || r.URL.Path == "/api/health") {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			s.configMu.RLock()
+			defer s.configMu.RUnlock()
+		} else {
+			s.configMu.Lock()
+			defer s.configMu.Unlock()
+			// A CLI or inventory change can have landed since daemon startup.
+			current, ok := s.currentConfig(w)
+			if !ok {
+				return
+			}
+			s.cfg = current
+			defer func() {
+				if saved, err := stack.Load(s.configPath); err == nil {
+					s.cfg = *saved
+				}
+			}()
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 // portalBaseURL reconstructs the absolute URL the client used to reach
@@ -290,7 +325,8 @@ func (s *Server) tokenAuth(next http.Handler) http.Handler {
 			}
 		}
 		if matched != "" {
-			go s.touchToken(matched)
+			// Complete the token write before the handler saves account changes.
+			s.touchToken(matched)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -318,6 +354,8 @@ func isLoopbackRemote(r *http.Request) bool {
 // It reloads from disk + saves so a CLI-added admin or token can't be
 // silently clobbered by an in-memory write of the stale s.cfg.
 func (s *Server) touchToken(hash string) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	cfg, err := stack.Load(s.configPath)
 	if err != nil {
 		return
@@ -389,12 +427,35 @@ func (s *Server) currentConfig(w http.ResponseWriter) (stack.Config, bool) {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	cfg, ok := s.currentConfig(w)
-	if !ok {
+	// Public readiness must not reveal topology or trigger outbound probes.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Cookie, Authorization")
+	cfg, err := stack.Load(s.configPath)
+	if err != nil {
+		s.fail(w, http.StatusServiceUnavailable, fmt.Errorf("panel not ready"))
 		return
 	}
-	checks := tunnel.CheckAll(r.Context(), cfg.Tunnels, cfg.Failover.ProbeTargets())
-	s.write(w, map[string]any{"ok": true, "generated_at": time.Now().Format(time.RFC3339), "tunnels": checks})
+	result := map[string]any{"ok": true, "generated_at": time.Now().Format(time.RFC3339)}
+	if canReadTunnels(r, cfg.Panel) {
+		result["tunnels"] = tunnel.CheckAll(r.Context(), cfg.Tunnels, cfg.Failover.ProbeTargets())
+	}
+	s.write(w, result)
+}
+
+func canReadTunnels(r *http.Request, panel stack.PanelConfig) bool {
+	if user := auth.SessionFromRequest(r, panel.SessionSecret); user != "" {
+		for _, admin := range panel.Admins {
+			if admin.Username == user {
+				return true
+			}
+		}
+	}
+	hashes := make([]string, 0, len(panel.Tokens))
+	for _, token := range panel.Tokens {
+		hashes = append(hashes, token.Hash)
+	}
+	matched, valid := auth.LookupHash(r, hashes)
+	return valid && matched != ""
 }
 
 func (s *Server) system(w http.ResponseWriter, r *http.Request) {
@@ -453,6 +514,12 @@ func (s *Server) usersOnline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	snap, err := monitor.Online(r.Context(), nil, seconds, s.xrayInboundPorts())
+	if errors.Is(err, exec.ErrNotFound) {
+		// A host without journalctl cannot distinguish offline users from unavailable data.
+		snap.Unavailable = true
+		s.write(w, snap)
+		return
+	}
 	if err != nil {
 		s.fail(w, http.StatusInternalServerError, err)
 		return
@@ -733,14 +800,18 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		portalHosts = append(portalHosts, "https://"+ep.Host)
 	}
 
+	if origin := os.Getenv("ZEROONE_PORTAL_ORIGIN"); origin != "" {
+		portalHosts = []string{strings.TrimRight(origin, "/")}
+	}
 	userViews := make([]map[string]any, 0, len(cfg.Xray.Users))
 	for _, u := range cfg.Xray.Users {
 		view := map[string]any{
-			"email":               u.Email,
-			"uuid":                u.UUID,
-			"enabled":             u.Enabled,
-			"banned_until":        u.BannedUntil,
-			"quota_bytes":         u.QuotaBytes,
+			"email":        u.Email,
+			"uuid":         u.UUID,
+			"enabled":      u.Enabled,
+			"banned_until": u.BannedUntil,
+			"quota_bytes":  u.QuotaBytes,
+			"full_bundle":  u.FullBundle, "service_gb": u.ServiceGB, "service_days": u.ServiceDays,
 			"download_mbps":       u.DownloadMbps,
 			"upload_mbps":         u.UploadMbps,
 			"bandwidth_port":      u.BandwidthPort,
@@ -749,7 +820,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 			"monthly_quota_bytes": u.MonthlyQuotaBytes,
 			"daily_reset_hhmm":    u.EffectiveDailyResetHHMM(),
 			"max_sessions":        u.MaxSessions,
-			"links":               links.VLESS(cfg, u),
+			"links":               subscription.PanelLinks(cfg, u),
 			"used_bytes":          usageTotals[u.Email],
 			"used_daily_bytes":    dailyTotals[u.Email],
 			"used_weekly_bytes":   weeklyTotals[u.Email],
@@ -794,6 +865,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	}
 	s.write(w, map[string]any{
 		"public_ip":        cfg.Server.PublicIP,
+		"version":          s.version,
 		"users":            len(cfg.Xray.Users),
 		"socks":            len(cfg.Xray.Inbounds.PublicSOCKS),
 		"user_items":       userViews,
@@ -1288,9 +1360,20 @@ func (s *Server) addUser(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, 400, err)
 		return
 	}
+	if req.UUID != "" {
+		for _, u := range s.cfg.Xray.Users {
+			if u.UUID == req.UUID {
+				s.fail(w, 400, fmt.Errorf("duplicate service UUID"))
+				return
+			}
+		}
+	}
 	if err := s.cfg.AddUser(req.Email, req.UUID); err != nil {
 		s.fail(w, 400, err)
 		return
+	}
+	if os.Getenv("ZEROONE_BUNDLES") != "" {
+		s.cfg.Xray.Users[len(s.cfg.Xray.Users)-1].FullBundle = true
 	}
 	if !s.save(w) {
 		return
@@ -1303,7 +1386,7 @@ func (s *Server) addUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.recordAudit(s.actor(r), "user.create", req.Email, nil)
-	s.write(w, map[string]any{"ok": true, "user": created, "links": links.VLESS(s.cfg, created)})
+	s.write(w, map[string]any{"ok": true, "user": created, "links": subscription.PanelLinks(s.cfg, created)})
 }
 
 func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
@@ -1316,6 +1399,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		s.fail(w, 400, err)
 		return
+	}
+	for _, u := range s.cfg.Xray.Users {
+		if u.Email != req.OldEmail && u.UUID == req.UUID {
+			s.fail(w, 400, fmt.Errorf("duplicate service UUID"))
+			return
+		}
 	}
 	if err := s.cfg.UpdateUser(req.OldEmail, req.Email, req.UUID, req.Enabled); err != nil {
 		s.fail(w, 400, err)
@@ -1386,16 +1475,42 @@ func (s *Server) unbanUser(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) setUserQuota(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email      string `json:"email"`
-		QuotaBytes int64  `json:"quota_bytes"`
+		Email        string `json:"email"`
+		QuotaBytes   int64  `json:"quota_bytes"`
+		ServiceGB    int64  `json:"service_gb"`
+		ServiceDays  int64  `json:"service_days"`
+		FullBundle   *bool  `json:"full_bundle"`
+		ExpectedUUID string `json:"expected_uuid"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		s.fail(w, 400, err)
 		return
 	}
+	if req.ServiceGB < 0 || req.ServiceDays < 0 || req.ServiceGB > req.QuotaBytes>>30 || ((req.ServiceGB == 0) != (req.ServiceDays == 0)) {
+		s.fail(w, 400, fmt.Errorf("invalid service terms"))
+		return
+	}
+	for _, u := range s.cfg.Xray.Users {
+		if u.Email == req.Email && req.ExpectedUUID != "" && req.ExpectedUUID != u.UUID {
+			s.fail(w, 409, fmt.Errorf("service changed"))
+			return
+		}
+	}
 	if err := s.cfg.SetUserQuota(req.Email, req.QuotaBytes); err != nil {
 		s.fail(w, 400, err)
 		return
+	}
+	for i, u := range s.cfg.Xray.Users {
+		if u.Email != req.Email {
+			continue
+		}
+		if req.FullBundle != nil {
+			s.cfg.Xray.Users[i].FullBundle = *req.FullBundle
+		}
+		if req.ServiceGB > 0 {
+			s.cfg.Xray.Users[i].ServiceGB = req.ServiceGB
+			s.cfg.Xray.Users[i].ServiceDays = req.ServiceDays
+		}
 	}
 	if !s.save(w) {
 		return

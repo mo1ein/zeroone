@@ -16,6 +16,11 @@ export function useEventStream(handler?: (ev: Event) => void) {
       try {
         const ev = JSON.parse(e.data) as Event;
         if (handler) handler(ev);
+        // A logout only changes the audit log. The session cookie may already be gone.
+        if (ev.kind === "audit" && ev.data?.action === "admin.logout") {
+          qc.invalidateQueries({ queryKey: ["audit"], refetchType: "none" });
+          return;
+        }
         // Auto-invalidate hot queries on relevant events.
         switch (ev.kind) {
           case "audit":

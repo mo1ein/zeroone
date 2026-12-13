@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"unicode"
@@ -12,8 +13,11 @@ import (
 )
 
 type Link struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	SingBox map[string]any `json:"-"`
+	Clash   map[string]any `json:"-"`
+	URIOnly bool           `json:"-"`
+	Name    string         `json:"name"`
+	URL     string         `json:"url"`
 }
 
 // brandPrefix is the display brand shown at the start of every link name.
@@ -110,7 +114,15 @@ func VLESS(cfg stack.Config, user stack.User) []Link {
 			out = append(out, splitHTTPCompatLink(linkName(ep.Name, "SplitHTTP"), user.UUID, ep.Host, ep.Port, ep.Path, mode, ep.TLS))
 		}
 	}
+	if extra := stack.LoadExtraProfiles().ForUser(user); extra.Matches(user) {
+		for _, link := range extra.Links {
+			out = append(out, Link{Name: link.Name, URL: link.URL, SingBox: link.SingBox, Clash: link.Clash, URIOnly: link.URIOnly})
+		}
+	}
 	if cfg.Server.DisableLegacyDirectLinks {
+		if os.Getenv("ZEROONE_BUNDLES") != "" {
+			Labels(out)
+		}
 		return out
 	}
 	out = append(out, vlessLink(linkName("Direct", "WS"), user.UUID, host, cfg.Xray.Inbounds.VLESSWSPort, "ws", "/vless", "", false, stack.XHTTPClientExtra{}))

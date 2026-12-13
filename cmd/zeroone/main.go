@@ -35,6 +35,9 @@ import (
 	"github.com/amirrezakm/zeroone/internal/xrayproc"
 )
 
+// Set by the release build with -X main.version.
+var version = "dev"
+
 func main() {
 	// Subcommand dispatch (zeroone admin add/list/reset-password).
 	// Must run before flag.Parse so the subcommand's own flag set owns
@@ -242,6 +245,7 @@ func main() {
 	xrayinternal.SetBinaryResolver(func(_ stack.Config) string { return xrayInstaller.ActiveBinary() })
 
 	h := api.NewServerWithOptions(*cfg, *configPath, *allowApply, api.Options{
+		Version:            version,
 		Metrics:            store,
 		Events:             broker,
 		Audit:              auditLog,

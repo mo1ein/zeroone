@@ -1,0 +1,203 @@
+{
+  "ws-tls": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "WebSocket",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "http/1.1",
+      "HTTP host": "vpn.example.com",
+      "Path": "/connect"
+    }
+  },
+  "ws-https": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "WebSocket",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "http/1.1",
+      "HTTP host": "vpn.example.com",
+      "Path": "/connect"
+    }
+  },
+  "xhttp-auto": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "XHTTP",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default",
+      "HTTP host": "vpn.example.com",
+      "Path": "/xhttp",
+      "Mode": "auto"
+    }
+  },
+  "ws-cdn": {
+    "protocol": "VLESS",
+    "address": "edge.example.com",
+    "transport": "WebSocket",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "edge.example.com",
+      "ALPN": "Client default",
+      "HTTP host": "edge.example.com",
+      "Path": "/connect",
+      "sing-box fingerprint": "chrome"
+    }
+  },
+  "ws": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "WebSocket",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default",
+      "HTTP host": "vpn.example.com",
+      "Path": "/connect",
+      "sing-box fingerprint": "chrome"
+    }
+  },
+  "hy2": {
+    "protocol": "Hysteria2",
+    "address": "vpn.example.com",
+    "transport": "QUIC",
+    "network": "UDP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "h3",
+      "Configured rates": "50 up / 100 down (Mbps)"
+    }
+  },
+  "hy2-bbr": {
+    "protocol": "Hysteria2",
+    "address": "vpn.example.com",
+    "transport": "QUIC",
+    "network": "UDP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "h3",
+      "Rate settings": "No fixed rates in link"
+    }
+  },
+  "tuic": {
+    "protocol": "TUIC v5",
+    "address": "vpn.example.com",
+    "transport": "QUIC",
+    "network": "UDP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "h3",
+      "UDP relay": "native",
+      "Congestion control": "bbr"
+    }
+  },
+  "trojan": {
+    "protocol": "Trojan",
+    "address": "vpn.example.com",
+    "transport": "TCP",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default"
+    }
+  },
+  "vision": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "TCP",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default",
+      "Flow": "xtls-rprx-vision"
+    }
+  },
+  "grpc": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "gRPC",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "h2",
+      "Service": "vpn",
+      "Mode": "gun"
+    }
+  },
+  "vmess": {
+    "protocol": "VMess",
+    "address": "vpn.example.com",
+    "transport": "WebSocket",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "http/1.1",
+      "HTTP host": "vpn.example.com",
+      "Path": "/connect",
+      "VMess cipher": "auto"
+    }
+  },
+  "anytls": {
+    "protocol": "AnyTLS",
+    "address": "vpn.example.com",
+    "transport": "TCP",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default"
+    }
+  },
+  "ss2022": {
+    "protocol": "Shadowsocks 2022",
+    "address": "vpn.example.com",
+    "transport": "TCP + UDP",
+    "network": "TCP + UDP",
+    "settings": {
+      "Cipher": "2022-blake3-aes-256-gcm"
+    }
+  },
+  "xhttp-packet": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "XHTTP",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default",
+      "HTTP host": "vpn.example.com",
+      "Path": "/xhttp",
+      "Mode": "packet-up"
+    }
+  },
+  "xhttp-up": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "XHTTP",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default",
+      "HTTP host": "vpn.example.com",
+      "Path": "/xhttp",
+      "Mode": "stream-up"
+    }
+  },
+  "xhttp-one": {
+    "protocol": "VLESS",
+    "address": "vpn.example.com",
+    "transport": "XHTTP",
+    "network": "TCP",
+    "settings": {
+      "TLS server name": "vpn.example.com",
+      "ALPN": "Client default",
+      "HTTP host": "vpn.example.com",
+      "Path": "/xhttp",
+      "Mode": "stream-one"
+    }
+  }
+}
